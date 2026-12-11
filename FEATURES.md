@@ -46,3 +46,10 @@
 - [x] Term checks only look at `RESULT =` lines and failing rows of the Summary/Other-Verification boxes (no more legend/CJP/PJP false positives) - package_engine.py `TERM_CHECKS`
 - [x] "Files to write" re-plans live when Save to folders/names change (replace vs new is correct)
 - [x] Cover/Transmittal: "Fill from PortalPull" (reads newest PortalPull workbook, Budgets sheet), "Reset to detected", "Clear", date "Today" button; cover date always current month - filler_tool/portal_lookup.py, app.py
+
+## RefQuery in DEA - 2026-12-11 (v2.6.85)
+- [x] Sidebar "RefQuery" item opens the reference search inside DEA - Mikael Umali only (`client/refquery_bridge.py`, `client/main_app.py`)
+- [x] RefQuery admin (Sources / Index / Vocabulary) as a "Knowledge Base (RefQuery)" tab in the Admin Dashboard, behind DEA's admin login; Mikael only (`client/admin_dashboard.py`)
+- [x] Admin Dashboard split into tabs: Calendar + Knowledge Base
+- [x] RefQuery code bundled in `refquery/`, refreshed from the RefQuery project on every build (`refquery/sync_from_source.py`); shares RefQuery's own config + index
+- [ ] Rebuild DEA (installs RefQuery's libraries into DEA's .venv) and verify in the real app

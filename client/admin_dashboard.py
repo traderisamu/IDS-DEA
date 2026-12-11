@@ -16,6 +16,7 @@ from client.admin_efficiency_dialog import open_admin_efficiency
 from client.usage_stats_dialog import open_usage_stats
 from client.outlook_scanner_dialog import OutlookScannerDialog
 from client.recurring_todo_dialog import RecurringTodoDialog
+from client import refquery_bridge as REFQUERY
 
 
 def require_admin_approval(parent, cfg_mgr, on_approved, message=None):
@@ -134,14 +135,37 @@ class AdminDashboard(tk.Toplevel):
             ttk.Button(tools, text=text, command=command).grid(
                 row=i // 4, column=i % 4, sticky="w", padx=(0, 6), pady=2)
 
-        nb = ttk.Frame(self)
-        nb.pack(fill="both", expand=True, padx=8, pady=8)
-
-        self.tab_grid = nb
+        # Tabs: the all-employee calendar, plus RefQuery's index admin
+        # (Knowledge Base) for the RefQuery user. The Knowledge Base tab
+        # loads on first view - the index takes a few seconds to load.
+        self.tabs = ttk.Notebook(self)
+        self.tabs.pack(fill="both", expand=True, padx=8, pady=8)
+        self.tab_grid = ttk.Frame(self.tabs, padding=(4, 4, 4, 0))
+        self.tabs.add(self.tab_grid, text="Calendar")
+        self.tab_kb = None
+        if REFQUERY.is_refquery_user(getattr(self.parent, "employee_name", "")):
+            self.tab_kb = ttk.Frame(self.tabs)
+            self.tabs.add(self.tab_kb, text="Knowledge Base (RefQuery)")
+            ttk.Label(self.tab_kb, text="Loading RefQuery admin...", foreground="#777").pack(pady=20)
+            self._kb_loaded = False
+            self.tabs.bind("<<NotebookTabChanged>>", self._on_tab_changed, add="+")
         ttk.Label(self.tab_grid, text="All-Employee Calendar", font=("Arial", 11, "bold")).pack(
             anchor="w", pady=(0, 4))
 
         self._build_grid_tab()
+
+    def _on_tab_changed(self, _event=None):
+        if self.tab_kb is None or self._kb_loaded:
+            return
+        if self.tabs.select() != str(self.tab_kb):
+            return
+        self._kb_loaded = True
+        for child in self.tab_kb.winfo_children():
+            child.destroy()
+        if not REFQUERY.attach_admin_panel(self.parent, self.tab_kb):
+            self._kb_loaded = False  # let a later visit retry
+            ttk.Label(self.tab_kb, text="RefQuery is not available on this PC.",
+                      foreground="#a33").pack(pady=20)
 
     # -------------------- All-employee visual calendar --------------------
     def _build_grid_tab(self):

@@ -47,6 +47,9 @@ if errorlevel 1 (
     exit /b 1
 )
 echo       OK - dependencies installed in .venv.
+REM RefQuery (sidebar search, Mikael only) is bundled from the RefQuery project
+REM next to this one; without it the committed refquery\ copy is used.
+"%VENV_PY%" "%~dp0refquery\sync_from_source.py"
 
 echo.
 echo [3/4] Building %EXE_NAME% via %TEMP% ...
@@ -106,6 +109,27 @@ if exist "%DIST_TMP%" rmdir /S /Q "%DIST_TMP%"
     --hidden-import client.navigator_tab ^
     --hidden-import client.latest_details_tab ^
     --hidden-import client.link_generator_tab ^
+    --paths "%~dp0refquery" ^
+    --hidden-import client.refquery_bridge ^
+    --hidden-import refquery ^
+    --hidden-import app ^
+    --hidden-import auth ^
+    --hidden-import chunker ^
+    --hidden-import document_parser ^
+    --hidden-import indexer ^
+    --hidden-import pst_parser ^
+    --hidden-import query_log ^
+    --hidden-import search_engine ^
+    --hidden-import semantic_index ^
+    --hidden-import ai_export ^
+    --hidden-import docx ^
+    --hidden-import xlrd ^
+    --collect-all rank_bm25 ^
+    --collect-all sklearn ^
+    --collect-all extract_msg ^
+    --collect-all RTFDE ^
+    --hidden-import win32com.client ^
+    --hidden-import pythoncom ^
     --hidden-import filler_tool ^
     --hidden-import filler_tool.app ^
     --hidden-import filler_tool.pdf_engine ^

@@ -13,3 +13,11 @@ tkinterdnd2==0.4.3
 # Embedded IDS/IES Filler Tool (filler_tool\): PDF + package building.
 reportlab==4.2.5
 pypdf==5.1.0
+# RefQuery (embedded reference search, refquery\). scikit-learn must match the
+# version that built the index - its models are saved with pickle.
+scikit-learn==1.6.1
+rank_bm25==0.2.2
+python-docx==1.2.0
+extract-msg==0.56.1
+xlrd==2.0.2
+pywin32==312

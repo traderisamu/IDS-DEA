@@ -51,6 +51,12 @@ def _icon(kind, color=FG, size=ICON):
         d.rounded_rectangle(P(7, 2.5, 22, 18), radius=2 * u, outline=color, width=w)
         d.rounded_rectangle(P(4, 7, 19, 23), radius=2 * u, outline=color, fill=(0, 0, 0, 0), width=w)
         d.line(P(7.5, 15.5, 10.5, 18.5, 15.5, 11.5), fill="#4ade80", width=w, joint="curve")
+    elif kind == "search":  # magnifier over a page (reference search)
+        d.rounded_rectangle(P(3, 2.5, 16, 19), radius=2 * u, outline=color, width=w)
+        for y in (7, 10.5):
+            d.line(P(6.5, y, 12.5, y), fill=color, width=w)
+        d.ellipse(P(11, 11, 20, 20), outline="#4aa3ff", width=w)
+        d.line(P(18.5, 18.5, 23, 23), fill="#4aa3ff", width=w)
     elif kind == "mail":  # envelope
         d.rounded_rectangle(P(2.5, 6, 23.5, 20), radius=2.5 * u, outline=color, width=w)
         d.line(P(3.5, 7.5, 13, 15, 22.5, 7.5), fill=color, width=w, joint="curve")

@@ -20,6 +20,7 @@ from client.calendar_widget import MonthCalendar, legend_frame
 from client.admin_dashboard import open_admin_login, require_admin_approval
 from client.cutoff_summary_dialog import open_cutoff_summary
 from client.sidebar import Sidebar
+from client import refquery_bridge as REFQUERY
 from client.schedule_alerts_dialog import ScheduleAlertsDialog, auto_open_if_needed
 from client.outlook_preferences_dialog import OutlookPreferencesDialog
 from client.autocomplete import enable_typeahead
@@ -721,6 +722,8 @@ class DEAApp(tk.Tk):
         ]
         if self._is_filler_user():
             side_items.append(("filler", "Filler Tool", self._open_filler_tool))
+        if REFQUERY.is_refquery_user(self.employee_name):
+            side_items.append(("search", "RefQuery", self._open_refquery))
         self.sidebar = Sidebar(body, side_items)
         self.sidebar.pack(side="left", fill="y")
         self.notebook = ttk.Notebook(body)
@@ -1901,6 +1904,16 @@ class DEAApp(tk.Tk):
             os.startfile(target)
         except Exception as exc:
             messagebox.showerror("Filler Tool", f"Could not start it:\n{exc}", parent=self)
+
+    # ------------------------------------------------------------------
+    # RefQuery (engineering reference search) - Mikael Umali only; its
+    # admin screens live in the Admin Dashboard's Knowledge Base tab.
+    # ------------------------------------------------------------------
+    def _open_refquery(self):
+        if not REFQUERY.is_refquery_user(self.employee_name):
+            return
+        usage.record("action:refquery")
+        REFQUERY.open_search(self)
 
     def _open_schedule_alerts(self):
         usage.record("action:schedule_alerts")
