@@ -53,7 +53,8 @@
 - [x] Admin Dashboard split into tabs: Calendar + Knowledge Base
 - [x] RefQuery code bundled in `refquery/`, refreshed from the RefQuery project on every build (`refquery/sync_from_source.py`); shares RefQuery's own config + index
 - [x] Rebuilt DEA 2.6.85 with RefQuery bundled (libraries installed in .venv; modules confirmed inside the exe)
-- [ ] Click-test RefQuery + Knowledge Base tab in the running exe; roll out dist\ to the shared drive
+- [x] Click-tested by Mikael: sidebar RefQuery + Knowledge Base tab both work (2026-12-11)
+- [ ] Roll out dist\ to the shared drive
 
 ## Filler tool - v2.6.85
 - [x] Home screen removed; tool opens on Find package
