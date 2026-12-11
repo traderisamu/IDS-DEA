@@ -491,6 +491,21 @@ def _recency_sort(items, score_of, date_of):
     return out
 
 
+# Looser than VERSION_NEWEST_WITHIN: a short newer follow-up scores lower on
+# "meaning" than a long older message even when its keywords match equally.
+THREAD_NEWEST_WITHIN = 0.8
+
+
+def _pick_thread_rep(cards):
+    """Card that represents a thread: the newest message, provided it
+    matches nearly as well (>= THREAD_NEWEST_WITHIN of the best score);
+    otherwise the best match. A short newer follow-up ('Update 2025-10')
+    should not hide behind a long older message that scores a bit higher."""
+    best = max(c.get("score", 0) for c in cards)
+    close = [c for c in cards if c.get("score", 0) >= best * THREAD_NEWEST_WITHIN]
+    return max(close, key=lambda c: (chunk_email_date(c) or "", c.get("score", 0)))
+
+
 def _merge_threads(cards):
     """Second thread-grouping pass over search-result cards: reunites
     groups the subject pass split because a reply rewrote the subject
@@ -560,8 +575,7 @@ def _merge_threads(cards):
         if len(comp) == 1:
             comp_rep[id(comp[0])] = comp[0]
             continue
-        rep = max(comp, key=lambda c: (c.get("score", 0),
-                                       (c.get("thread") or {}).get("latest") or ""))
+        rep = _pick_thread_rep(comp)
         members, seen, latest = [], set(), ""
         for card in comp:
             for m in (card.get("thread") or {}).get("members", []):
@@ -1841,6 +1855,7 @@ class SearchEngine:
         # reunites groups split by rewritten subjects.
         results = []
         threads = {}
+        thread_cards = {}
         for chunk in candidates:
             tkey = thread_key_for_chunk(chunk)
             if not tkey:
@@ -1872,6 +1887,7 @@ class SearchEngine:
                 chunk["thread"] = {"count": 1, "members": [member],
                                    "latest": member["date"]}
                 threads[tkey] = chunk
+                thread_cards[tkey] = [chunk]
                 results.append(chunk)
                 continue
             info = group["thread"]
@@ -1879,14 +1895,22 @@ class SearchEngine:
                 continue
             info["members"].append(member)
             info["count"] += 1
-            # Representative = best score; ties go to the latest email
-            # (compare against the previous latest, then update it).
-            if (chunk["score"], member["date"]) > (group["score"], info["latest"]):
-                chunk["thread"] = info
-                results[results.index(group)] = chunk
-                threads[tkey] = chunk
+            thread_cards[tkey].append(chunk)
             if member["date"] > info["latest"]:
                 info["latest"] = member["date"]
+        # Representative per thread: newest message that matches nearly
+        # as well as the best one (see _pick_thread_rep).
+        for tkey, cards in thread_cards.items():
+            if len(cards) < 2:
+                continue
+            old, new = threads[tkey], _pick_thread_rep(cards)
+            if new is not old:
+                new["thread"] = old["thread"]
+                for i, card in enumerate(results):
+                    if card is old:
+                        results[i] = new
+                        break
+                threads[tkey] = new
         # Second pass: reunite groups the subject pass split because a
         # reply rewrote the subject (header chains / quoted bodies).
         results = _merge_threads(results)
