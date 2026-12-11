@@ -61,3 +61,4 @@
 - [x] Highlight boxes: orange = PortalPull differs, blue edge = detected differs (hover shows value)
 - [x] Unticked TOC is not written; TOC lines name missing entries
 - [x] Saving outside the package writes filler pages to <save>\FILLER, source package untouched
+- [x] (shipped with whatever build follows 2.6.81; version bumped by parallel work to 2.6.85) Admin Dashboard opens instantly; team data loads in the background ("Loading team data...") and per-employee workbook reads are shared between grid and rankings.

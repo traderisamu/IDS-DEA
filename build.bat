@@ -13,6 +13,23 @@ REM ============================================================
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+REM --- Single-build lock: two builds at once (e.g. two sessions) corrupt dist\.
+REM     A lock folder is held for the whole run; one older than 45 min is stale.
+if /i "%~1"=="__inner" goto :inner
+set "LOCKDIR=%TEMP%\dea_build.lock"
+powershell -NoProfile -Command "if (Test-Path '%LOCKDIR%') { if ((Get-Item '%LOCKDIR%').LastWriteTime -lt (Get-Date).AddMinutes(-45)) { Remove-Item '%LOCKDIR%' -Recurse -Force } }" >nul 2>&1
+mkdir "%LOCKDIR%" 2>nul
+if errorlevel 1 (
+    echo ERROR: another DEA build is already running ^(lock: %LOCKDIR%^).
+    echo        Wait for it to finish, then run build again.
+    exit /b 1
+)
+call "%~f0" __inner %*
+set "BUILD_RC=%errorlevel%"
+rmdir "%LOCKDIR%" 2>nul
+exit /b %BUILD_RC%
+:inner
+
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 set "BUILD_TMP=%TEMP%\dea_build_work"
 set "DIST_TMP=%TEMP%\dea_build_dist"

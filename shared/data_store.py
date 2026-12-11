@@ -10,6 +10,8 @@ than one shared database - each file is small and only ever written
 by its own owner, so lock/contention risk stays low.
 """
 import os
+import contextlib
+import threading
 import re
 import csv
 import json
@@ -690,8 +692,34 @@ def get_day_total_hours(shared_path, employee_name, the_date):
     return sum(float(e["hours"] or 0) for e in entries)
 
 
+_memo_tls = threading.local()
+
+
+@contextlib.contextmanager
+def month_totals_memo():
+    """Within this block (this thread only), get_month_totals reuses results
+    per (employee, month) instead of re-reading each workbook - the admin
+    dashboard asks for the same totals four times per employee."""
+    prev = getattr(_memo_tls, "cache", None)
+    _memo_tls.cache = {}
+    try:
+        yield
+    finally:
+        _memo_tls.cache = prev
+
+
 def get_month_totals(shared_path, employee_name, year, month):
     """Returns {date_iso: total_hours} for every logged day in that month."""
+    cache = getattr(_memo_tls, "cache", None)
+    if cache is not None:
+        key = (shared_path, employee_name, year, month)
+        if key not in cache:
+            cache[key] = _month_totals_uncached(shared_path, employee_name, year, month)
+        return dict(cache[key])
+    return _month_totals_uncached(shared_path, employee_name, year, month)
+
+
+def _month_totals_uncached(shared_path, employee_name, year, month):
     start = dt.date(year, month, 1)
     end = dt.date(year, month, 28) + dt.timedelta(days=4)
     end = end.replace(day=1) - dt.timedelta(days=1)

@@ -1,4 +1,5 @@
 import os
+import threading
 import sys
 import calendar
 import datetime as dt
@@ -234,22 +235,64 @@ class AdminDashboard(tk.Toplevel):
         for d in range(1, days_in_month + 1):
             tk.Label(self.inner, text=str(d), width=CELL_W, font=("Arial", 7)).grid(row=0, column=d, padx=0)
 
-        try:
-            grid_data = ds.admin_month_grid(self.shared_path, employees, self.year, self.month,
-                                             self.cfg.min_hours_green())
-            heartbeats = ds.read_version_heartbeats(self.shared_path)
-            hb_norm = {ds._normalize_name(k): v for k, v in heartbeats.items()}
-            self._team_ranking = ds.rank_teams_by_avg_hours(self.shared_path, employees, self.year, self.month)
-            self._individual_ranking = ds.rank_individuals_by_hours(
-                self.shared_path, employees, self.year, self.month)
-        except ds.DriveUnreachableError as e:
-            tk.Label(self.inner, text=f"\u26a0 Can't reach the shared drive right now:\n{e}",
-                     fg="#C62828", font=("Arial", 9), justify="left", anchor="w").grid(
+        # Read every employee's workbook off the UI thread so the window
+        # appears instantly; the grid is drawn when the data arrives.
+        self._grid_token = getattr(self, "_grid_token", 0) + 1
+        token = self._grid_token
+        tk.Label(self.inner, text="Loading team data...", fg="#666",
+                 font=("Arial", 9, "italic")).grid(
+            row=1, column=0, columnspan=days_in_month + 1, sticky="w", padx=4, pady=8)
+        self.team_avg_label.config(text="")
+        self.overworked_label.config(text="")
+        shared, year, month = self.shared_path, self.year, self.month
+        min_green = self.cfg.min_hours_green()
+        box = {}
+
+        def work():
+            try:
+                with ds.month_totals_memo():
+                    grid = ds.admin_month_grid(shared, employees, year, month, min_green)
+                    hb = ds.read_version_heartbeats(shared)
+                    team = ds.rank_teams_by_avg_hours(shared, employees, year, month)
+                    ind = ds.rank_individuals_by_hours(shared, employees, year, month)
+                box["res"] = (grid, hb, team, ind)
+            except Exception as e:  # noqa: BLE001 - reported in the UI
+                box["err"] = e
+            box["done"] = True
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            try:
+                if token != self._grid_token or not self.winfo_exists():
+                    return  # superseded by a newer refresh, or window closed
+                if not box.get("done"):
+                    self.after(100, poll)
+                    return
+                self._render_grid(token, employees, days_in_month, box)
+            except tk.TclError:
+                pass
+
+        self.after(100, poll)
+
+    def _render_grid(self, token, employees, days_in_month, box):
+        NAME_COL_W = 26
+        CELL_W = 2
+        for w in list(self.inner.winfo_children()):
+            if isinstance(w, tk.Label) and int(w.grid_info().get("row", 0)) == 1:
+                w.destroy()  # the "Loading..." placeholder
+        err = box.get("err")
+        if err is not None:
+            msg = (f"\u26a0 Can't reach the shared drive right now:\n{err}"
+                   if isinstance(err, ds.DriveUnreachableError)
+                   else f"\u26a0 Could not load the team data:\n{err}")
+            tk.Label(self.inner, text=msg, fg="#C62828", font=("Arial", 9),
+                     justify="left", anchor="w").grid(
                 row=1, column=0, columnspan=days_in_month + 1, sticky="w", padx=4, pady=8)
-            self.team_avg_label.config(text="")
-            self.overworked_label.config(text="")
             self._team_ranking, self._individual_ranking = [], []
             return
+        grid_data, heartbeats, self._team_ranking, self._individual_ranking = box["res"]
+        hb_norm = {ds._normalize_name(k): v for k, v in heartbeats.items()}
 
         if self._team_ranking:
             parts = [f"{i}. {team}: {avg:.1f}h/employee ({count})"
