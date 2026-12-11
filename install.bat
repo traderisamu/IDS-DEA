@@ -6,9 +6,9 @@ REM  build.bat assembles (exe + this script + config seed together)
 REM  or the project folder (it reads the exe out of the dist\
 REM  subfolder there). Both layouts work; nothing needs moving.
 REM
-REM  IMPORTANT: run this from a Command Prompt window (not just by
-REM  double-clicking) the first time, so you can read the OK/WARNING
-REM  lines below if something needs attention.
+REM  Just double-click it: no questions are asked. It closes any running
+REM  DEA, installs, sets up auto-start and shortcuts, then starts the app.
+REM  The window stays open at the end so the OK/WARNING lines can be read.
 REM ============================================================
 
 setlocal EnableExtensions
@@ -80,10 +80,10 @@ echo       A running copy must close first - Windows locks a running
 echo       exe so overwriting it would fail, and launching afterwards
 echo       would leave two copies running at once.
 echo       ^(If the app is open with unsent entries, save them first.^)
-set /p CLOSEAPP="Close the running DEA Logger (if any) and continue? (Y/N): "
-if /i not "%CLOSEAPP%"=="Y" exit /b 0
+echo       Closing it automatically now...
 taskkill /IM IDS_DEA_Logger.exe /F >nul 2>&1
-timeout /t 2 /nobreak >nul 2>&1
+taskkill /IM OutlookTeamScanner*.exe /F >nul 2>&1
+ping -n 3 127.0.0.1 >nul
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 
 REM Never overwrite a working install with an unverified file: a truncated
@@ -249,8 +249,10 @@ echo  PKG archive", just run this script again from the release
 echo  folder - it re-copies the exe, verifies it, and keeps the
 echo  broken file as IDS_DEA_Logger.exe.bak.
 echo.
-set /p LAUNCH="Launch it now? (Y/N): "
-if /i "%LAUNCH%"=="Y" start "" "%TARGET_EXE%"
+REM Start the app right away (no prompt). It opens in the system tray -
+REM look for the DEA icon near the clock; it also starts at every login.
+echo  Starting IDS PH DEA Logger now (look for its icon in the tray)...
+start "" "%TARGET_EXE%"
 
 pause
 exit /b 0

@@ -12,11 +12,16 @@ from shared import config_manager
 from shared import pathutils
 from shared import data_store as ds
 from shared import usage
+from shared import outlook_settings
 from shared.applog import get_logger
 from client import local_settings as LS
+from client import outlook_control as OUTLOOK
 from client.calendar_widget import MonthCalendar, legend_frame
 from client.admin_dashboard import open_admin_login, require_admin_approval
 from client.cutoff_summary_dialog import open_cutoff_summary
+from client.sidebar import Sidebar
+from client.schedule_alerts_dialog import ScheduleAlertsDialog, auto_open_if_needed
+from client.outlook_preferences_dialog import OutlookPreferencesDialog
 from client.autocomplete import enable_typeahead
 from client.autostart import ensure_autostart
 from client.shortcuts import ensure_desktop_shortcut
@@ -108,12 +113,16 @@ class DEAApp(tk.Tk):
 
         self.protocol("WM_DELETE_WINDOW", self._hide_to_tray)
         tray_started = self._start_tray()
+        if tray_started:
+            self.after(3000, self._refresh_outlook_tray_menu)
+            self._publish_and_start_outlook_if_enabled()
         ensure_desktop_shortcut()
         self._start_hotkey()
         UPD.consume_update_notice(self)
         UPD.cleanup_stale_pending()
         UPD.auto_check(self)
         self._warn_if_running_from_share()
+        self.after(6000, lambda: auto_open_if_needed(self, self.employee_name, self.cfg, self.shared_path))
 
         # Always open the main window on launch - manual or auto-started
         # at login. The tray icon keeps running underneath for reminders
@@ -399,20 +408,91 @@ class DEAApp(tk.Tk):
             on_admin=lambda: self.after(0, self._open_admin_from_tray),
             on_check=lambda: self.after(0, self._manual_update_check),
             on_exit=lambda: self.after(0, self._quit_app),
+            on_outlook_settings=lambda: self.after(0, self._open_outlook_preferences_from_tray),
+            on_outlook_scan=lambda: self.after(0, lambda: self._request_outlook_command("scan")),
+            on_outlook_review=lambda: self.after(0, lambda: self._request_outlook_command("review")),
+            on_outlook_toggle=lambda: self.after(0, self._toggle_outlook_from_tray),
+            outlook_status=OUTLOOK.status_label,
+            outlook_paused=OUTLOOK.is_paused,
+            outlook_running=OUTLOOK.is_running,
         )
         return self.tray.start()
 
+    def _refresh_outlook_tray_menu(self):
+        if self.tray is not None:
+            self.tray.refresh_menu()
+        try:
+            self.after(10_000, self._refresh_outlook_tray_menu)
+        except tk.TclError:
+            pass
+
+    def _publish_and_start_outlook_if_enabled(self):
+        """Publish the latest Config workbook settings and start this user's
+        scanner quietly when the DEA admin switch is on."""
+        if not self.employee_name:
+            return
+        try:
+            current = outlook_settings.load(self.shared_path)["enabled_by_employee"]
+            enabled = {
+                name: bool(current.get(name, True))
+                for name, _team in self.cfg.employees
+            }
+            outlook_settings.save(self.shared_path, self.cfg, enabled)
+            if enabled.get(self.employee_name, True):
+                self.after(2500, lambda: self._request_outlook_command("scan"))
+        except OSError as exc:
+            log.warning("Could not publish Outlook scanner settings: %s", exc)
+
+    def _open_outlook_preferences_from_tray(self):
+        self._show_window()
+        self._open_outlook_preferences()
+
+    def _request_outlook_command(self, command):
+        try:
+            started_or_sent = OUTLOOK.request(command)
+        except Exception:
+            started_or_sent = False
+        if not started_or_sent and self.tray is not None:
+            self.tray.notify(
+                C.APP_TITLE,
+                "DEA could not start its embedded Outlook scanner. Restart DEA and try again.",
+            )
+        elif command == "scan" and self.tray is not None:
+            self.tray.notify(
+                C.APP_TITLE,
+                "Outlook scan requested. Check the DEA tray status for progress.",
+            )
+
+    def _toggle_outlook_from_tray(self):
+        self._request_outlook_command("toggle_pause" if OUTLOOK.is_running() else "scan")
+
     def _manual_update_check(self):
-        """Tray item / header button: on-demand update check with the
-        result shown in the status bar (silent path stays silent)."""
+        """Tray item / header button: on-demand update check. The result is
+        shown in a dialog (the old 8pt status-bar text was easy to miss, so
+        the button looked like it did nothing); an applied update just
+        restarts the app."""
         usage.record("action:update_check")
+        self._set_status_text("Checking for updates...")
+        try:
+            self.update_idletasks()
+        except tk.TclError:
+            pass
         try:
             message = UPD.manual_check(self)
         except Exception:
-            message = ""
-        if message and hasattr(self, "status_label"):
+            log.exception("manual update check crashed")
+            message = "Update check failed - keeping the current version."
+        self._set_status_text(message)
+        if message:
             try:
-                self.status_label.config(text=message)
+                messagebox.showinfo("Check for Updates", message, parent=self)
+            except tk.TclError:
+                pass
+
+    def _set_status_text(self, message):
+        if hasattr(self, "status_label"):
+            try:
+                self.status_label.config(text=message or "")
             except tk.TclError:
                 pass
 
@@ -626,18 +706,29 @@ class DEAApp(tk.Tk):
                  font=("Arial", 11, "bold")).pack(side="left")
         btn_row = ttk.Frame(right)
         btn_row.pack(anchor="e", pady=(4, 0))
-        ttk.Button(btn_row, text="Cutoff Summary...", command=self._open_cutoff_summary).pack(side="left", padx=4)
         ttk.Button(btn_row, text="Check for Updates", command=self._manual_update_check).pack(side="left", padx=4)
         ttk.Button(btn_row, text="Not you? Reset", command=self._reset_user).pack(side="left", padx=4)
         ttk.Button(btn_row, text="Admin Login", command=self._open_admin).pack(side="left", padx=4)
 
         ttk.Separator(self).pack(fill="x")
 
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=8)
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        side_items = [
+            ("alerts", "Schedule Alerts", self._open_schedule_alerts),
+            ("mail", "Outlook Settings", self._open_outlook_preferences),
+            ("dashboard", "Dashboard", self._show_dashboard),
+        ]
+        if self._is_filler_user():
+            side_items.append(("filler", "Filler Tool", self._open_filler_tool))
+        self.sidebar = Sidebar(body, side_items)
+        self.sidebar.pack(side="left", fill="y")
+        self.notebook = ttk.Notebook(body)
+        self.notebook.pack(side="left", fill="both", expand=True, padx=8, pady=8)
 
         self.tab_today = ttk.Frame(self.notebook)
-        self.tab_overview = ttk.Frame(self.notebook)
+        self.tab_overview = None  # built on demand in the Dashboard window
+        self._dash_win = None
         self.tab_navigator = ttk.Frame(self.notebook)
         self.notebook.add(self.tab_today, text="Log Today's Work")
         # ttk cannot paint one tab's background, so the NaviTool 2.0 tab
@@ -650,7 +741,6 @@ class DEAApp(tk.Tk):
                     self._nav_tab_dot.put("#2e7d32", (_px, _py))
         self.notebook.add(self.tab_navigator, text="NaviTool 2.0",
                           image=self._nav_tab_dot, compound="left")
-        self.notebook.add(self.tab_overview, text="Dashboard")
         self._dashboard_tab_obj = None
         self._navigator_tab_obj = None
         self._linkgen_frame_obj = None
@@ -662,8 +752,6 @@ class DEAApp(tk.Tk):
         self.bind("<Control-Tab>", self._cycle_notebook_tab)
 
         self._build_today_tab()
-        self._build_overview_tab()
-
         status = ttk.Frame(self, padding=(10, 4))
         status.pack(fill="x", side="bottom")
         self.status_label = ttk.Label(status, text="", font=("Arial", 8), foreground="#666")
@@ -704,13 +792,14 @@ class DEAApp(tk.Tk):
 
         ttk.Label(top, text="(YYYY-MM-DD, defaults to today)", font=("Arial", 8), foreground="#888").pack(side="left")
 
-        ttk.Button(top, text="Mark this date as Holiday / Leave",
-                   command=self._mark_holiday_leave).pack(side="right")
-
-        top2 = ttk.Frame(frame)
-        top2.pack(fill="x", pady=(0, 8))
-        ttk.Button(top2, text="Clear Holiday/Leave mark",
-                   command=self._clear_holiday_leave).pack(side="right")
+        btn_col = ttk.Frame(top)
+        btn_col.pack(side="right")
+        ttk.Button(btn_col, text="Mark this date as Holiday / Leave",
+                   command=self._mark_holiday_leave).pack(fill="x", pady=(0, 2))
+        ttk.Button(btn_col, text="Clear Holiday/Leave mark",
+                   command=self._clear_holiday_leave).pack(fill="x", pady=(0, 2))
+        ttk.Button(btn_col, text="Cutoff Summary...",
+                   command=self._open_cutoff_summary).pack(fill="x")
 
         self.day_status_note = ttk.Label(frame, text="", font=("Arial", 9, "italic"), foreground="#1565C0")
         self.day_status_note.pack(fill="x")
@@ -1642,6 +1731,7 @@ class DEAApp(tk.Tk):
 
         def on_click(the_date):
             self.notebook.select(self.tab_today)
+            self.lift()
             self.date_var.set(the_date.isoformat())
             self._refresh_today_tab()
 
@@ -1673,12 +1763,44 @@ class DEAApp(tk.Tk):
         except tk.TclError:
             pass
 
+    def _show_dashboard(self):
+        """Sidebar button: open the Dashboard (link generator, calendar,
+        efficiency charts) in its own window. Built once, on first open
+        (matplotlib's import is slow); later opens just re-show it."""
+        win = self._dash_win
+        if win is not None and win.winfo_exists():
+            win.deiconify()
+            win.lift()
+            win.focus_force()
+            self._dashboard_tab_obj.refresh()
+            self.my_calendar.refresh()
+            return
+        win = tk.Toplevel(self)
+        win.title("Dashboard")
+        win.geometry("980x820")
+        win.minsize(700, 500)
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        self._dash_win = win
+        self.tab_overview = ttk.Frame(win)
+        self.tab_overview.pack(fill="both", expand=True)
+        self._build_overview_tab()
+        from client.personal_dashboard import PersonalDashboardTab
+        from client.link_generator_tab import LinkGeneratorFrame
+        self._linkgen_frame_obj = LinkGeneratorFrame(self.overview_linkgen_wrap)
+        self._linkgen_frame_obj.pack(fill="x")
+        usage.record("action:linkgen_open")
+        self._dashboard_tab_obj = PersonalDashboardTab(self.overview_dash_wrap, self)
+        self._dashboard_tab_obj.pack(fill="x")
+        self._dashboard_tab_obj.refresh()
+        usage.record("tab:dashboard")
+
     def _cycle_notebook_tab(self, event=None):
         """Ctrl+Tab handler: select the next tab (previous with Shift held).
         Works from any widget in the main window; safe to call when the
         notebook doesn't exist yet (locked / no-name screens)."""
         try:
-            tabs = list(self.notebook.tabs())
+            tabs = [t for t in self.notebook.tabs()
+                    if self.notebook.tab(t, "state") != "hidden"]
         except (tk.TclError, AttributeError):
             return "break"
         if not tabs:
@@ -1708,20 +1830,6 @@ class DEAApp(tk.Tk):
             pass
 
     def _on_tab_changed(self, _event=None):
-        # Dashboard built lazily, on first view of the combined tab, rather
-        # than at startup - matplotlib's import is noticeably slow, so this
-        # defers that cost to only the people who actually open this tab,
-        # instead of everyone on every launch. The Link Generator section
-        # on top builds in the same pass (cheap, no heavy imports).
-        if self.notebook.select() == str(self.tab_overview) and self._dashboard_tab_obj is None:
-            from client.personal_dashboard import PersonalDashboardTab
-            from client.link_generator_tab import LinkGeneratorFrame
-            self._linkgen_frame_obj = LinkGeneratorFrame(self.overview_linkgen_wrap)
-            self._linkgen_frame_obj.pack(fill="x")
-            usage.record("action:linkgen_open")  # built once per session
-            self._dashboard_tab_obj = PersonalDashboardTab(self.overview_dash_wrap, self)
-            self._dashboard_tab_obj.pack(fill="x")
-            self._dashboard_tab_obj.refresh()
         # Same lazy pattern for the embedded NaviTool 2.0: its first
         # paint scans the JOBS share, so don't pay that (or touch the
         # network at all) until someone actually opens the tab.
@@ -1740,8 +1848,6 @@ class DEAApp(tk.Tk):
                 usage.record("tab:log")
             elif _sel == str(self.tab_navigator):
                 usage.record("tab:navitool")
-            elif _sel == str(self.tab_overview):
-                usage.record("tab:dashboard")
         except Exception:
             pass
 
@@ -1751,6 +1857,54 @@ class DEAApp(tk.Tk):
     def _open_admin(self):
         usage.record("action:admin_open")
         open_admin_login(self, self.cfg_mgr, self.shared_path)
+
+    def _open_outlook_preferences(self):
+        OutlookPreferencesDialog(self, self.employee_name, self.cfg, self.shared_path)
+
+    # ------------------------------------------------------------------
+    # IDS/IES Filler Tool - sidebar shortcut for Mikael Umali only
+    # ------------------------------------------------------------------
+    def _is_filler_user(self):
+        name = (self.employee_name or "").lower()
+        return "mikael" in name and "umali" in name
+
+    def _find_filler_launcher(self):
+        """Installed exe first, then the source-run .bat next to this project."""
+        local = os.environ.get("LOCALAPPDATA") or ""
+        exe = os.path.join(local, "IDS", "FillerGenerator", "IDS_IES_Filler_Tool.exe")
+        if os.path.isfile(exe):
+            return exe
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        bat = os.path.join(os.path.dirname(here), "Project - Filler Generator",
+                           "Run Filler Generator.bat")
+        return bat if os.path.isfile(bat) else None
+
+    def _open_filler_tool(self):
+        if not self._is_filler_user():
+            return
+        usage.record("action:filler_tool")
+        try:  # embedded copy: opens inside DEA, no separate install needed
+            from filler_tool.app import open_filler_window
+            open_filler_window(self)
+            return
+        except Exception as exc:
+            get_logger("filler").error(f"embedded Filler Tool failed: {exc}", exc_info=True)
+        target = self._find_filler_launcher()
+        if not target:
+            messagebox.showinfo(
+                "Filler Tool",
+                "The IDS / IES Filler Tool is not installed on this PC.\n\n"
+                "Run install.bat in 'Project - Filler Generator' (after build.bat).",
+                parent=self)
+            return
+        try:
+            os.startfile(target)
+        except Exception as exc:
+            messagebox.showerror("Filler Tool", f"Could not start it:\n{exc}", parent=self)
+
+    def _open_schedule_alerts(self):
+        usage.record("action:schedule_alerts")
+        ScheduleAlertsDialog(self, self.employee_name, self.cfg, self.shared_path)
 
     def _open_cutoff_summary(self):
         usage.record("action:cutoff_summary")

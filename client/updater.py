@@ -33,6 +33,9 @@ import tkinter as tk
 
 from shared import constants as C
 from shared import pathutils
+from shared.applog import get_logger
+
+log = get_logger(__name__)
 
 PENDING_SUFFIX = ".pending.exe"
 BACKUP_SUFFIX = ".bak"
@@ -73,10 +76,28 @@ def _parse_manifest(text):
     return entries
 
 
+def _release_folder(dist_folder=None):
+    """Folder holding the staged release. An explicit `dist_folder` is used
+    as given; otherwise the shared "dist" subfolder wins, and the legacy folder
+    one level up is used only when "dist" has no readable version.txt."""
+    if dist_folder:
+        return pathutils.resolve_existing_dir(dist_folder)
+    first = None
+    for candidate in (C.UPDATE_DIST_FOLDER, C.UPDATE_FALLBACK_FOLDER):
+        folder = pathutils.resolve_existing_dir(candidate)
+        first = first or folder
+        try:
+            if os.path.isfile(os.path.join(folder, C.UPDATE_VERSION_FILENAME)):
+                return folder
+        except OSError:
+            continue
+    return first
+
+
 def read_manifest(dist_folder=None):
     """Integrity table staged next to the share exe, or {} when the file
     is missing/offline/unreadable (older releases predate it)."""
-    folder = pathutils.resolve_existing_dir(dist_folder or C.UPDATE_DIST_FOLDER)
+    folder = _release_folder(dist_folder)
     try:
         path = os.path.join(folder, MANIFEST_FILENAME)
         with open(path, "r", encoding="utf-8") as f:
@@ -119,7 +140,7 @@ def is_newer(current, staged):
 def read_staged_version(dist_folder=None):
     """The staged release tag from the shared folder, or None when there
     is nothing usable to compare against (offline, missing, corrupt)."""
-    folder = pathutils.resolve_existing_dir(dist_folder or C.UPDATE_DIST_FOLDER)
+    folder = _release_folder(dist_folder)
     try:
         if not folder or not os.path.isdir(folder):
             return None
@@ -230,6 +251,8 @@ def cleanup_stale_pending(folder=None, max_age_hours=24):
 
 _UPDATER_BAT = """@echo off
 setlocal
+set "PYINSTALLER_RESET_ENVIRONMENT=1"
+for /f "delims==" %%V in ('set _PYI_ 2^>nul') do set "%%V="
 set "TARGET=%~1"
 set "PENDING=%~2"
 set "BACKUP=%~3"
@@ -239,15 +262,16 @@ set "PID=%~6"
 set "WANT=%~7"
 set "WAITS=0"
 :waitloop
-tasklist /FI "PID eq %PID%" /FO CSV /NH 2>nul | findstr /R /C:"\",\"%PID%\",\"" >nul
+tasklist /FI "PID eq %PID%" /FO CSV /NH 2>nul | findstr /R /C:"\\\",\\\"%PID%\\\",\\\"" >nul
 if errorlevel 1 goto :swapped
 set /a WAITS+=1
 if %WAITS% GEQ 30 goto :giveup
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 goto :waitloop
 :giveup
-del "%PENDING%" >nul 2>&1
-(goto) 2>nul & del "%~f0"
+REM The app is hung and never exited: close it so the update still applies.
+taskkill /F /PID %PID% >nul 2>&1
+ping -n 3 127.0.0.1 >nul
 :swapped
 REM Rename instead of copy: a rename either happens or it doesn't, so a
 REM locked/quarantined target can never leave a half-written exe behind
@@ -258,7 +282,15 @@ for %%A in ("%PENDING%") do set "GOT=%%~zA"
 if not "%GOT%"=="%WANT%" goto :relaunch
 :do_swap
 if exist "%TARGET%" copy /Y "%TARGET%" "%BACKUP%" >nul
+set "TRIES=0"
+:moveloop
 move /Y "%PENDING%" "%TARGET%" >nul 2>&1
+if not exist "%PENDING%" goto :moved
+set /a TRIES+=1
+if %TRIES% GEQ 10 goto :relaunch
+ping -n 2 127.0.0.1 >nul
+goto :moveloop
+:moved
 if not exist "%TARGET%" goto :relaunch
 if "%WANT%"=="" goto :accept
 for %%A in ("%TARGET%") do set "NEW=%%~zA"
@@ -291,8 +323,12 @@ def _relaunch_through_updater(app, target, pending):
              C.APP_VERSION, str(os.getpid()), want],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, close_fds=True,
-            creationflags=(getattr(subprocess, "DETACHED_PROCESS", 0)
-                           | getattr(subprocess, "CREATE_NO_WINDOW", 0)),
+            env=pathutils.clean_child_env(),
+            # CREATE_NO_WINDOW only: combined with DETACHED_PROCESS it is
+            # ignored, cmd has no console, and every tasklist/findstr/timeout
+            # it runs pops up its own (Windows Terminal) window.
+            creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                           | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)),
         )
     except Exception:
         return False
@@ -305,7 +341,15 @@ def _relaunch_through_updater(app, target, pending):
 
 def _try_update(app, dist_folder=None):
     """One update attempt. Returns (applied, message): applied=True means
-    this process is on its way out and the new build is coming up."""
+    this process is on its way out and the new build is coming up. Every
+    outcome is logged so a 'nothing happened' report can be diagnosed."""
+    applied, message = _try_update_inner(app, dist_folder)
+    log.info("update check: applied=%s message=%r (running v%s)",
+             applied, message, C.APP_VERSION)
+    return applied, message
+
+
+def _try_update_inner(app, dist_folder=None):
     if not getattr(sys, "frozen", False):
         return False, "Auto-update only applies to installed builds."
     try:
@@ -313,12 +357,13 @@ def _try_update(app, dist_folder=None):
             return False, ""
     except tk.TclError:
         return False, ""
-    folder = pathutils.resolve_existing_dir(dist_folder or C.UPDATE_DIST_FOLDER)
+    folder = _release_folder(dist_folder)
     staged = read_staged_version(folder)
     if staged is None:
         return False, "Could not reach the shared release folder."
     if not is_newer(C.APP_VERSION, staged):
-        return False, f"You are on the latest version (v{C.APP_VERSION})."
+        return False, (f"You are on the latest version (v{C.APP_VERSION}). "
+                       f"The shared release folder has v{staged}.")
     if _busy_with_dialogs(app):
         return False, "Close open dialogs first, then check again."
     staged_paths = _stage_files(app, folder, staged)
@@ -350,6 +395,7 @@ def manual_check(app, dist_folder=None):
         applied, message = _try_update(app, dist_folder)
         return "" if applied else message
     except Exception:
+        log.exception("update check failed")
         return "Update check failed - keeping the current version."
 
 

@@ -1,4 +1,4 @@
-"""
+﻿"""
 Central constants for the IDS PH DEA Logger.
 """
 import datetime as dt
@@ -9,7 +9,9 @@ APP_TITLE = "IDS PH - Daily Employee Accomplishment (DEA) Logger"
 # is manually rebuilt and redistributed rather than auto-updating, this
 # is the only way to tell at a glance (main window title bar + Admin
 # Dashboard) which PCs are still running an old build if a fix goes out.
-APP_VERSION = "2.6.41"
+APP_VERSION = "2.6.84"
+DEFAULT_OUTLOOK_TEAM_TERMS = ("Engineering", "Design", "Eng'g")
+DEFAULT_OUTLOOK_TEAM_TERMS_REQUIRE_COMMA = ("Engg",)
 
 # Default network location of the config file + Logs folder.
 # Can be overridden per-machine via the local settings file
@@ -35,10 +37,17 @@ CONFIG_FILE_PASSWORD = "nimda"
 # (IDS_DEA_Logger.exe + version.txt, copied there at rollout time - see
 # README's rollout notes). The app compares version.txt against its own
 # APP_VERSION at startup and self-updates when the staged one is newer.
-UPDATE_DIST_FOLDER = (
+UPDATE_FALLBACK_FOLDER = (
     r"\\EgnyteDrive\idsinc\Shared\Engineering\ENGG PHL\STANDARD PROCEDURES & FILES"
     r"\Engg Software\DEA"
 )
+# Releases now live ONLY in the dist\ subfolder (the same folder install.bat
+# runs from). Builds before 2.6.55 read UPDATE_FALLBACK_FOLDER (one level up),
+# so that folder must carry the 2.6.55 files once - until every PC reports
+# 2.6.55+ (Admin Dashboard version chips) - then it can be emptied. This build
+# prefers dist\ and only falls back to the old location when dist\ has no
+# readable version.txt.
+UPDATE_DIST_FOLDER = UPDATE_FALLBACK_FOLDER + "\\dist"
 UPDATE_EXE_FILENAME = "IDS_DEA_Logger.exe"
 UPDATE_VERSION_FILENAME = "version.txt"
 

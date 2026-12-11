@@ -166,3 +166,18 @@ def find_shared_config(candidate_dirs, filename, max_alias=5):
             except OSError:
                 continue
     return None
+
+
+def clean_child_env(extra=None):
+    """Environment for launching another (PyInstaller) exe from this frozen app.
+
+    PyInstaller 6.x onefile builds pass _PYI_* variables to children; a new
+    exe that inherits them believes it is a sub-process of a running onefile
+    app and fails with "Security validation failure: failed to obtain
+    executable path for parent process" once that parent is gone (updater).
+    """
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("_PYI_")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    if extra:
+        env.update(extra)
+    return env

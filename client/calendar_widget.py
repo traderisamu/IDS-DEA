@@ -90,7 +90,7 @@ class MonthCalendar(ttk.Frame):
 
                 cell = tk.Label(
                     self.grid_frame, text=str(day_num), bg=bg, fg=fg,
-                    font=("Arial", 9, "bold"), width=3, height=1, relief="flat",
+                    font=("Arial", 9, "bold"), width=3 if col < 5 else 2, height=1, relief="flat",
                     cursor="hand2" if self.on_day_click else "arrow",
                 )
                 cell.grid(row=row, column=col, sticky="nsew", padx=1, pady=1)
@@ -99,7 +99,9 @@ class MonthCalendar(ttk.Frame):
             row += 1
 
         for c in range(7):
-            self.grid_frame.columnconfigure(c, weight=1)
+            # weekends (Sat/Sun) get a narrower column than weekdays
+            self.grid_frame.columnconfigure(c, weight=1 if c < 5 else 0,
+                                            uniform="wk" if c < 5 else "", minsize=0 if c < 5 else 34)
 
 
 def legend_frame(master):

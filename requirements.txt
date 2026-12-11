@@ -10,3 +10,6 @@ matplotlib>=3.7.0
 # Native drag-and-drop (Quick Links, Admin Links, file link generator).
 # Pinned: navigator_tab relies on this fork's TkinterDnD._require API.
 tkinterdnd2==0.4.3
+# Embedded IDS/IES Filler Tool (filler_tool\): PDF + package building.
+reportlab==4.2.5
+pypdf==5.1.0

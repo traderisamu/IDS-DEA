@@ -1015,6 +1015,79 @@ def to_unc(path):
         return out.rstrip("\\") + rest
     return p
 
+class _Tooltip:
+    """Hover tooltip: after a short delay shows `text_fn()` in a borderless
+    window under the pointer; hides on leave/click. Never raises into Tk."""
+
+    def __init__(self, widget, text_fn, delay=500):
+        self.widget, self.text_fn, self.delay = widget, text_fn, delay
+        self._after = None
+        self._tip = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._cancel()
+        self._after = self.widget.after(self.delay, self._show)
+
+    def _cancel(self):
+        if self._after is not None:
+            try:
+                self.widget.after_cancel(self._after)
+            except tk.TclError:
+                pass
+            self._after = None
+
+    def _show(self):
+        self._after = None
+        try:
+            text = self.text_fn()
+            if not text or self._tip is not None:
+                return
+            tip = tk.Toplevel(self.widget)
+            tip.wm_overrideredirect(True)
+            try:
+                tip.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            tk.Label(tip, text=text, justify="left", wraplength=640,
+                     background="#ffffe1", foreground="#20252b", relief="solid",
+                     borderwidth=1, padx=6, pady=3, font=("Segoe UI", 9)).pack()
+            x = self.widget.winfo_rootx() + 12
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+            tip.update_idletasks()
+            # Keep it on screen (links near the right/bottom edge).
+            x = max(0, min(x, self.widget.winfo_screenwidth() - tip.winfo_reqwidth() - 8))
+            if y + tip.winfo_reqheight() > self.widget.winfo_screenheight():
+                y = self.widget.winfo_rooty() - tip.winfo_reqheight() - 4
+            tip.wm_geometry("+{}+{}".format(x, y))
+            self._tip = tip
+        except tk.TclError:
+            self._tip = None
+
+    def _hide(self, _e=None):
+        self._cancel()
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
+
+def link_location_text(target):
+    """What a Quick Link opens, for its tooltip: URLs as-is, paths with the
+    Egnyte share alias that exists on this PC (see shared/pathutils)."""
+    t = normalize_path(target)
+    if not t or t.lower().startswith(("http://", "https://")):
+        return t
+    try:
+        return pathutils.remap_share_path(t) if pathutils else t
+    except Exception:
+        return t
+
+
 class Navigator(tk.Frame):
     def __init__(self, master=None, **kwargs):
         super().__init__(master, **kwargs)
@@ -2367,16 +2440,16 @@ class Navigator(tk.Frame):
             glyph_img = colored_glyph_image(resolve_link_icon(link), color) if color else None
             if glyph_img is not None:
                 self._link_images.append(glyph_img)
-                ttk.Button(links_frame, text=link["name"], image=glyph_img,
-                           compound="left", style="Card.TButton", width=width,
-                           command=lambda x=link["target"]: open_target(x)).grid(
-                               row=j // 3, column=j % 3, sticky="ew", padx=5, pady=5)
+                btn = ttk.Button(links_frame, text=link["name"], image=glyph_img,
+                                 compound="left", style="Card.TButton", width=width,
+                                 command=lambda x=link["target"]: open_target(x))
             else:
-                ttk.Button(links_frame, text="{}  {}".format(
+                btn = ttk.Button(links_frame, text="{}  {}".format(
                     resolve_link_icon(link), link["name"]),
                     style="Card.TButton", width=width,
-                    command=lambda x=link["target"]: open_target(x)).grid(
-                        row=j // 3, column=j % 3, sticky="ew", padx=5, pady=5)
+                    command=lambda x=link["target"]: open_target(x))
+            btn.grid(row=j // 3, column=j % 3, sticky="ew", padx=5, pady=5)
+            _Tooltip(btn, lambda x=link["target"]: link_location_text(x))
         links_frame.grid_columnconfigure(0, weight=1, uniform="btn")
         links_frame.grid_columnconfigure(1, weight=1, uniform="btn")
         links_frame.grid_columnconfigure(2, weight=1, uniform="btn")

@@ -10,9 +10,12 @@ from tkinter import ttk, messagebox, filedialog
 from shared import data_store as ds
 from shared import config_manager
 from shared import constants as C
+from shared import outlook_settings
 from client.calendar_widget import COLOR_MAP, legend_frame
 from client.admin_efficiency_dialog import open_admin_efficiency
 from client.usage_stats_dialog import open_usage_stats
+from client.outlook_scanner_dialog import OutlookScannerDialog
+from client.recurring_todo_dialog import RecurringTodoDialog
 
 
 def require_admin_approval(parent, cfg_mgr, on_approved, message=None):
@@ -122,6 +125,8 @@ class AdminDashboard(tk.Toplevel):
             ("Rankings...", self._show_rankings),
             ("Efficiency Dashboard...", self._open_efficiency_dashboard),
             ("Usage Stats...", self._open_usage_stats),
+            ("Outlook Flags...", self._open_outlook_scanner),
+            ("Recurring To-Dos...", self._open_recurring_todos),
             ("Open Config File", self._open_config_file),
             ("Open Database Folder (Logs)", self._open_db_folder),
         ]
@@ -313,6 +318,16 @@ class AdminDashboard(tk.Toplevel):
                 "successfully."
             )
             return
+        outlook_publish_warning = None
+        try:
+            current = outlook_settings.load(self.shared_path)["enabled_by_employee"]
+            enabled = {
+                name: bool(current.get(name, True))
+                for name, _team in self.cfg.employees
+            }
+            outlook_settings.save(self.shared_path, self.cfg, enabled)
+        except OSError as exc:
+            outlook_publish_warning = f"- Outlook scanner settings could not be updated: {exc}"
         self._refresh_grid()
         if self.parent is not None and hasattr(self.parent, "refresh_config_and_ui"):
             self.parent.refresh_config_and_ui()
@@ -327,6 +342,8 @@ class AdminDashboard(tk.Toplevel):
             pass
 
         warnings = []
+        if outlook_publish_warning:
+            warnings.append(outlook_publish_warning)
         if not self.cfg.employees:
             warnings.append("- No employees found in the 'Employees' sheet.")
         if not self.cfg.work_items:
@@ -362,6 +379,14 @@ class AdminDashboard(tk.Toplevel):
         """Which screens/actions get used (counters from shared/usage.py)
         and where the logged hours actually went."""
         open_usage_stats(self, self.cfg, self.shared_path)
+
+    def _open_outlook_scanner(self):
+        """Per-employee scanner switches; keywords are maintained in DEA_Config.xlsx."""
+        OutlookScannerDialog(self, self.cfg, self.shared_path)
+
+    def _open_recurring_todos(self):
+        """Admin-published recurring Outlook To-Dos (created by each user's scanner)."""
+        RecurringTodoDialog(self, self.cfg, self.shared_path)
 
     def _open_employee_workbook(self, name):
         """Opens one individual's Logs workbook (<SharedPath>\\Logs\\<name>.xlsx)

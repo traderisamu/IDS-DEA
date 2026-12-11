@@ -62,6 +62,48 @@ def set_shared_path(path):
     save(data)
 
 
+def get_outlook_preferences():
+    """Per-PC Outlook controls. Migrate any existing companion settings once
+    when DEA preferences have not yet been saved by this Windows profile."""
+    data = load()
+    legacy = {}
+    if "outlook_lookback_days" not in data or "outlook_recipient_addresses" not in data:
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        legacy_path = os.path.join(base, "Outlook Team Scanner", "settings.json")
+        try:
+            with open(legacy_path, "r", encoding="utf-8") as stream:
+                legacy = json.load(stream)
+        except (OSError, ValueError):
+            legacy = {}
+    days = data.get("outlook_lookback_days", legacy.get("lookback_days", 1))
+    if isinstance(days, bool) or not isinstance(days, int):
+        days = 1
+    days = min(3650, max(1, days))
+    addresses = data.get("outlook_recipient_addresses", legacy.get("recipient_addresses", []))
+    if not isinstance(addresses, list):
+        addresses = []
+    addresses = [str(item).strip() for item in addresses if str(item).strip()]
+    interval = data.get("outlook_scan_interval_minutes", 60)
+    if isinstance(interval, bool) or not isinstance(interval, int):
+        interval = 60
+    interval = min(1440, max(5, interval))
+    return {"lookback_days": days, "recipient_addresses": addresses,
+            "scan_interval_minutes": interval}
+
+
+def set_outlook_preferences(lookback_days, recipient_addresses=None,
+                            scan_interval_minutes=None):
+    data = load()
+    data["outlook_lookback_days"] = min(3650, max(1, int(lookback_days)))
+    if scan_interval_minutes is not None:
+        data["outlook_scan_interval_minutes"] = min(1440, max(5, int(scan_interval_minutes)))
+    if recipient_addresses is not None:
+        data["outlook_recipient_addresses"] = [
+            str(item).strip() for item in recipient_addresses if str(item).strip()
+        ]
+    save(data)
+
+
 def config_file_path():
     return os.path.join(get_shared_path(), C.CONFIG_FILENAME)
 

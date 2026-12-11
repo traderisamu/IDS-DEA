@@ -34,7 +34,12 @@ def open_cutoff_summary(parent, cfg, shared_path, employee_name, employee_list=N
     win.title("Cutoff Summary")
     win.geometry("760x560")
     win.transient(parent)
+    build_cutoff_panel(win, cfg, shared_path, employee_name, employee_list)
 
+
+def build_cutoff_panel(win, cfg, shared_path, employee_name, employee_list=None):
+    """Build the cutoff summary UI inside `win` (a Toplevel or any frame) - used by the pop-up
+    and embedded in the Log Today's Work tab."""
     state = {"employee": employee_name, "start": None, "end": None, "job_codes": []}
 
     top = ttk.Frame(win, padding=10)

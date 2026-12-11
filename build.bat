@@ -51,6 +51,31 @@ echo       OK - dependencies installed in .venv.
 echo.
 echo [3/4] Building %EXE_NAME% via %TEMP% ...
 echo       (matplotlib makes this take a few minutes and the exe large)
+REM The Outlook scanner source lives in outlook_scanner\ (inside this project) and is rebuilt on
+REM every DEA build, so the embedded scanner always matches the source. Its first build creates
+REM outlook_scanner\.venv (needs Python 3.10+ via the py launcher) - one-time, takes a few minutes.
+echo       Building the embedded Outlook scanner from outlook_scanner\ ...
+if not exist "%~dp0build" mkdir "%~dp0build"
+call "%~dp0outlook_scanner\build.bat" > "%TEMP%\dea_scanner_build.log" 2>&1
+if errorlevel 1 (
+    echo ERROR: the Outlook scanner build failed. Last lines of its log:
+    powershell -NoProfile -Command "Get-Content -Tail 15 '%TEMP%\dea_scanner_build.log'"
+    pause
+    exit /b 1
+)
+copy /Y "%~dp0outlook_scanner\dist\OutlookTeamScanner.exe" "%~dp0build\OutlookTeamScanner.exe" >nul
+if errorlevel 1 (
+    echo ERROR: could not copy the built scanner into build\.
+    pause
+    exit /b 1
+)
+echo       OK - scanner embedded.
+cd /d "%~dp0"
+if not exist "%~dp0build\OutlookTeamScanner.exe" (
+    echo ERROR: embedded Outlook scanner payload is missing.
+    pause
+    exit /b 1
+)
 if exist "%BUILD_TMP%" rmdir /S /Q "%BUILD_TMP%"
 if exist "%DIST_TMP%" rmdir /S /Q "%DIST_TMP%"
 "%VENV_PY%" -m PyInstaller --noconfirm --clean --onefile --windowed ^
@@ -58,11 +83,14 @@ if exist "%DIST_TMP%" rmdir /S /Q "%DIST_TMP%"
     --icon "%~dp0assets\icon.ico" ^
     --add-data "%~dp0assets\icon.ico;assets" ^
     --add-data "%~dp0admin_links.json;." ^
+    --add-data "%~dp0build\OutlookTeamScanner.exe;outlook_payload" ^
     --workpath "%BUILD_TMP%" ^
     --distpath "%DIST_TMP%" ^
     --specpath "%BUILD_TMP%" ^
     --hidden-import client ^
     --hidden-import client.main_app ^
+    --hidden-import client.outlook_preferences_dialog ^
+    --hidden-import client.outlook_control ^
     --hidden-import client.admin_dashboard ^
     --hidden-import client.calendar_widget ^
     --hidden-import client.local_settings ^
@@ -78,6 +106,20 @@ if exist "%DIST_TMP%" rmdir /S /Q "%DIST_TMP%"
     --hidden-import client.navigator_tab ^
     --hidden-import client.latest_details_tab ^
     --hidden-import client.link_generator_tab ^
+    --hidden-import filler_tool ^
+    --hidden-import filler_tool.app ^
+    --hidden-import filler_tool.pdf_engine ^
+    --hidden-import filler_tool.docx_engine ^
+    --hidden-import filler_tool.package_engine ^
+    --hidden-import filler_tool.package_workflow ^
+    --hidden-import filler_tool.transmittal ^
+    --hidden-import filler_tool.preview ^
+    --hidden-import filler_tool.version ^
+    --hidden-import filler_tool._build_info ^
+    --hidden-import reportlab ^
+    --hidden-import pypdf ^
+    --collect-data reportlab ^
+    --add-data "%~dp0filler_assets;filler_assets" ^
     --hidden-import tkinterdnd2 ^
     --hidden-import tkinterdnd2.TkinterDnD ^
     --add-data "%~dp0.venv\Lib\site-packages\tkinterdnd2\tkdnd;tkinterdnd2\tkdnd" ^
@@ -120,6 +162,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+REM The scanner ships inside IDS_DEA_Logger.exe and is unpacked to the
+REM user's local app-data folder only when needed; keep the rollout folder
+REM to one executable.
+if exist "dist\OutlookTeamScanner.exe" del "dist\OutlookTeamScanner.exe" >nul 2>&1
 rmdir /S /Q "%BUILD_TMP%" >nul 2>&1
 rmdir /S /Q "%DIST_TMP%" >nul 2>&1
 REM Stamp the release tag the app's auto-updater (and anyone rolling out)

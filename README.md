@@ -64,6 +64,12 @@ whatever OS it runs on, so it must run on Windows.
 3. When it finishes, your exe is at `dist\IDS_DEA_Logger.exe`, next to a
    matching `dist\version.txt` release tag.
 
+Before building, place the Outlook scanner build at
+`build\OutlookTeamScanner.exe`. The DEA build embeds that scanner payload
+inside `IDS_DEA_Logger.exe`; the rollout folder still contains only one
+executable. On a PC, DEA extracts the scanner to that user's local app-data
+folder when scanning starts.
+
 This build takes noticeably longer than it used to, and the resulting
 .exe is a fair bit larger - the My Dashboard tab's charts need
 matplotlib, which is a large dependency. Worth expecting a few minutes
@@ -594,11 +600,26 @@ never in the code:
 | Sheet | Controls |
 |---|---|
 | `Work Items` | The Work Description dropdown, its Details tooltip, and (optionally) which JOB code prefixes it's restricted/exclusive to |
-| `Employees` | Who shows up in the name-picker, their Team, and their Employee ID (the trailing number of which is that person's PIN - see section 6) |
-| `App Settings` | Reminder times, hour thresholds, admin login, company name |
+| `Employees` | Name-picker roster, Team, Employee ID, Scope (column D), **Outlook Keywords** (column E), and optional **Outlook SMTP Address(es)** (column F) |
+| `App Settings` | Reminder times, hour thresholds, admin login, company name, and Outlook terms: `OutlookTeamTerms` matches whole words without requiring a comma; `OutlookTeamTermsRequireComma` matches only when the term is immediately followed by a comma. Both lists are semicolon-separated. Current defaults: Engineering, Design, and Eng'g without comma; Engg with comma. |
+
+Each employee can open **Outlook Settings...** from the main DEA window to
+set the lookback period and any extra receiver addresses for that PC. Their
+current Outlook mailbox address is detected automatically. Common terms
+are case-insensitive, so Engineering and engineering match equally. The
+scanner access switch remains under **Admin Login → Outlook Flags...**.
+After an admin updates keywords in `DEA_Config.xlsx`, **Refresh Config**
+publishes them for the scanner.
+Right-click the DEA system-tray icon for scanner activity, Scan Now,
+Pause/Resume, Review Flags, and Outlook Settings.
 
 Just edit the Excel file and save — the app re-reads it automatically
 (cached ~3 minutes) or you can restart the app for an instant refresh.
+To update Outlook matching terms for all users, use **Refresh Config** in
+the Admin Dashboard after saving the workbook. Use **Outlook Flags...**
+there to turn scanning on or off for each user. The Outlook companion uses
+only the selected DEA user's keywords, and ignores those terms in email
+signatures and quoted replies.
 Note: **JOB Code is a free-text field**, matching how your current
 spreadsheet works (it isn't a fixed dropdown list in your source file) -
 it auto-suggests each employee's own previously-used codes from their

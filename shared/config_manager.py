@@ -90,6 +90,9 @@ class AppConfig:
         self.work_item_rules = []
         self.employees = []           # list[(name, team)]
         self.employee_ids = {}        # dict[name -> Employee ID string], optional column
+        self.employee_outlook_keywords = {}  # dict[name -> list[str]], optional Employees column
+        self.employee_outlook_smtp = {}  # dict[name -> list[str]], optional Employees column
+        self.employee_scope = {}      # dict[name -> 'struc'|'misc'|'both'|'dco'|...], Employees column D
         self.settings = {}            # dict[str, str]
         self.loaded_at = 0.0
         self.source_path = None
@@ -155,6 +158,26 @@ class AppConfig:
 
     def company_name(self):
         return self.settings.get("CompanyName", C.COMPANY_NAME)
+
+    def outlook_team_terms(self):
+        """Terms matched as whole words without requiring punctuation."""
+        raw = self.settings.get("OutlookTeamTerms")
+        if not raw:
+            return list(C.DEFAULT_OUTLOOK_TEAM_TERMS)
+        # Semicolons are preferred; accept legacy comma-separated settings.
+        separator = ";" if ";" in str(raw) else ","
+        terms = [part.strip() for part in str(raw).split(separator) if part.strip()]
+        return terms or list(C.DEFAULT_OUTLOOK_TEAM_TERMS)
+
+    def outlook_team_terms_require_comma(self):
+        """Common terms matched only when immediately followed by a comma."""
+        if "OutlookTeamTermsRequireComma" not in self.settings:
+            return list(C.DEFAULT_OUTLOOK_TEAM_TERMS_REQUIRE_COMMA)
+        raw = self.settings.get("OutlookTeamTermsRequireComma")
+        if raw is None or not str(raw).strip():
+            return []
+        terms = [part.strip() for part in str(raw).split(";") if part.strip()]
+        return terms
 
     def weekends_count_as_workday(self):
         val = str(self.settings.get("WeekendsCountAsWorkday", "No")).strip().lower()
@@ -317,11 +340,22 @@ def _read_config_file(path):
         name = row[0]
         team = row[1] if len(row) > 1 else ""
         emp_id = row[2] if len(row) > 2 else None
+        scope = row[3] if len(row) > 3 else None
+        outlook_keywords = row[4] if len(row) > 4 else None
+        outlook_smtp = row[5] if len(row) > 5 else None
         if name:
             name = str(name).strip()
             cfg.employees.append((name, str(team).strip() if team else ""))
             if emp_id:
                 cfg.employee_ids[name] = str(emp_id).strip()
+            cfg.employee_scope[name] = str(scope or "").strip().casefold()
+            if outlook_keywords:
+                cfg.employee_outlook_keywords[name] = [
+                    part.strip() for part in re.split(r"[,;]", str(outlook_keywords)) if part.strip()
+                ]
+            cfg.employee_outlook_smtp[name] = [
+                part.strip() for part in re.split(r"[,;]", str(outlook_smtp or "")) if part.strip()
+            ]
 
     # App Settings
     if "App Settings" in wb.sheetnames:
