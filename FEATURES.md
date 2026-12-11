@@ -52,4 +52,12 @@
 - [x] RefQuery admin (Sources / Index / Vocabulary) as a "Knowledge Base (RefQuery)" tab in the Admin Dashboard, behind DEA's admin login; Mikael only (`client/admin_dashboard.py`)
 - [x] Admin Dashboard split into tabs: Calendar + Knowledge Base
 - [x] RefQuery code bundled in `refquery/`, refreshed from the RefQuery project on every build (`refquery/sync_from_source.py`); shares RefQuery's own config + index
-- [ ] Rebuild DEA (installs RefQuery's libraries into DEA's .venv) and verify in the real app
+- [x] Rebuilt DEA 2.6.85 with RefQuery bundled (libraries installed in .venv; modules confirmed inside the exe)
+- [ ] Click-test RefQuery + Knowledge Base tab in the running exe; roll out dist\ to the shared drive
+
+## Filler tool - v2.6.85
+- [x] Home screen removed; tool opens on Find package
+- [x] 4 steps: Find package > Check contents (fix/ignore) > Cover & transmittal > Outputs & build; Back bottom-left, Next/Build bottom-right
+- [x] Highlight boxes: orange = PortalPull differs, blue edge = detected differs (hover shows value)
+- [x] Unticked TOC is not written; TOC lines name missing entries
+- [x] Saving outside the package writes filler pages to <save>\FILLER, source package untouched
