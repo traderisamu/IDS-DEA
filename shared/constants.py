@@ -9,7 +9,7 @@ APP_TITLE = "IDS PH - Daily Employee Accomplishment (DEA) Logger"
 # is manually rebuilt and redistributed rather than auto-updating, this
 # is the only way to tell at a glance (main window title bar + Admin
 # Dashboard) which PCs are still running an old build if a fix goes out.
-APP_VERSION = "2.6.85"
+APP_VERSION = "2.6.89"
 DEFAULT_OUTLOOK_TEAM_TERMS = ("Engineering", "Design", "Eng'g")
 DEFAULT_OUTLOOK_TEAM_TERMS_REQUIRE_COMMA = ("Engg",)
 
@@ -37,6 +37,10 @@ CONFIG_FILE_PASSWORD = "nimda"
 # (IDS_DEA_Logger.exe + version.txt, copied there at rollout time - see
 # README's rollout notes). The app compares version.txt against its own
 # APP_VERSION at startup and self-updates when the staged one is newer.
+# How long startup waits for the Egnyte share to mount (Windows login can
+# be slow) before giving up and showing the usual config error.
+SHARED_DRIVE_WAIT_SECONDS = 180
+
 UPDATE_FALLBACK_FOLDER = (
     r"\\EgnyteDrive\idsinc\Shared\Engineering\ENGG PHL\STANDARD PROCEDURES & FILES"
     r"\Engg Software\DEA"

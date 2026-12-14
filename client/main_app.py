@@ -81,6 +81,12 @@ class DEAApp(tk.Tk):
 
         self.tray = None
         self.hotkey = None
+        # At Windows login Egnyte can take a minute or more to mount; wait
+        # for it (with a small status window) instead of failing at once.
+        try:
+            self._wait_for_shared_drive()
+        except Exception:
+            log.exception("waiting for the shared drive failed - continuing")
         self._resolve_config(candidate_delay_seconds=0.5)
 
         self.employee_name = LS.get_employee_name()
@@ -161,6 +167,75 @@ class DEAApp(tk.Tk):
         else:
             candidates.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         return candidates
+
+    def _wait_for_shared_drive(self, timeout=C.SHARED_DRIVE_WAIT_SECONDS, poll=5.0):
+        """Block startup until the network share holding DEA_Config.xlsx is
+        reachable, up to `timeout` seconds. Returns at once when it already
+        is (no window shown) or when every candidate folder is local. After
+        a short grace period a small window shows a countdown with a
+        'Continue now' button; on timeout startup carries on and the usual
+        config error/fallback path takes over."""
+        import time
+        candidates = [c for c in self._candidate_config_dirs()
+                      if c and pathutils.is_network_path(c)]
+        if not candidates:
+            return
+        state = {"ok": False, "stop": False}
+
+        def probe_loop():
+            while not state["stop"]:
+                try:
+                    if pathutils.find_shared_config(candidates, C.CONFIG_FILENAME):
+                        state["ok"] = True
+                        return
+                except Exception:
+                    pass
+                t_end = time.time() + poll
+                while time.time() < t_end and not state["stop"]:
+                    time.sleep(0.2)
+
+        threading.Thread(target=probe_loop, daemon=True).start()
+        start = time.time()
+        win = None
+        lbl = None
+        try:
+            while not state["ok"] and not state["stop"]:
+                waited = time.time() - start
+                if waited >= timeout:
+                    log.warning("shared drive still unreachable after %ds - continuing", timeout)
+                    break
+                if win is None and waited >= 3:
+                    log.info("shared drive not reachable yet - waiting up to %ds", timeout)
+                    win = tk.Toplevel(self)
+                    win.title(C.APP_TITLE)
+                    win.resizable(False, False)
+                    win.attributes("-topmost", True)
+                    win.protocol("WM_DELETE_WINDOW", lambda: state.update(stop=True))
+                    ttk.Label(win, text="Waiting for the Egnyte drive to connect...",
+                              font=("Arial", 10, "bold")).pack(padx=18, pady=(14, 4))
+                    lbl = ttk.Label(win, text="", foreground="#555")
+                    lbl.pack(padx=18)
+                    ttk.Button(win, text="Continue now",
+                               command=lambda: state.update(stop=True)).pack(pady=(8, 14))
+                    win.update_idletasks()
+                    x = (win.winfo_screenwidth() - win.winfo_reqwidth()) // 2
+                    y = (win.winfo_screenheight() - win.winfo_reqheight()) // 3
+                    win.geometry(f"+{x}+{y}")
+                if lbl is not None:
+                    left = int(timeout - waited)
+                    lbl.config(text=f"DEA will open automatically once it is ready "
+                                    f"(giving up in {left // 60}:{left % 60:02d}).")
+                self.update()
+                time.sleep(0.1)
+            if state["ok"] and win is not None:
+                log.info("shared drive reachable after %.0fs", time.time() - start)
+        finally:
+            state["stop"] = True
+            if win is not None:
+                try:
+                    win.destroy()
+                except tk.TclError:
+                    pass
 
     def _resolve_config(self, candidate_delay_seconds=0.5):
         candidates = self._candidate_config_dirs()
