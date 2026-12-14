@@ -41,7 +41,7 @@ def load_alerts(shared_path):
     except Exception as exc:
         log.info("schedule alerts not available: %s", exc)
         return None
-    data["_filled_seqs"], data["_no_misc_jobs"] = workbook_facts(shared_path)
+    data["_filled_seqs"], data["_no_misc_jobs"], data["_submitted"] = workbook_facts(shared_path)
     return data
 
 
@@ -96,19 +96,21 @@ def _no_misc_budget_jobs(wb):
 
 
 def workbook_facts(shared_path):
-    """(filled, no_misc) from the latest PortalPull workbook: `filled` = {(job, seq token)} for every
-    job + sequence with a real calc filled out (submitted or not); `no_misc` = jobs with 0 misc
-    Bid/CD hours. Empty sets when the workbook cannot be read."""
+    """(filled, no_misc, submitted) from the latest PortalPull workbook: `filled` = {(job, seq token)}
+    for every job + sequence with a real calc filled out (submitted or not); `no_misc` = jobs with 0
+    misc Bid/CD hours; `submitted` = already-submitted calc rows (alert-item dicts) whose EST date is
+    not yet past - schedule_alerts.json leaves those out, but they should still show as due soon so
+    someone can check they really are done. Empty when the workbook cannot be read."""
     path = _latest_workbook(shared_path)
     if not path:
-        return set(), set()
+        return set(), set(), []
     try:
         st = os.stat(path)
     except OSError:
-        return set(), set()
-    stamp = "%s|%d|%d|v3" % (os.path.basename(path), st.st_size, int(st.st_mtime))
+        return set(), set(), []
+    stamp = "%s|%d|%d|v4" % (os.path.basename(path), st.st_size, int(st.st_mtime))
     if _filled_cache.get("stamp") == stamp:
-        return _filled_cache["seqs"], _filled_cache["no_misc"]
+        return _filled_cache["seqs"], _filled_cache["no_misc"], _filled_cache["submitted"]
     cache_file = _local_cache_path()
     if cache_file:
         try:
@@ -117,11 +119,13 @@ def workbook_facts(shared_path):
             if cached.get("stamp") == stamp:
                 seqs = {tuple(x) for x in cached.get("seqs", [])}
                 no_misc = set(cached.get("no_misc", []))
-                _filled_cache.update(stamp=stamp, seqs=seqs, no_misc=no_misc)
-                return seqs, no_misc
+                submitted = list(cached.get("submitted", []))
+                _filled_cache.update(stamp=stamp, seqs=seqs, no_misc=no_misc, submitted=submitted)
+                return seqs, no_misc, submitted
         except Exception:
             pass
-    seqs, no_misc = set(), set()
+    seqs, no_misc, submitted, seen_sub = set(), set(), [], set()
+    today_iso = dt.date.today().isoformat()
     try:
         import openpyxl
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -133,6 +137,10 @@ def workbook_facts(shared_path):
                     names = [str(c or "").strip() for c in row]
                     if {"Job No", "Job Code", "Seq", "Calc"} <= set(names):
                         col = {k: names.index(k) for k in ("Job No", "Job Code", "Seq", "Calc")}
+                        for k in ("Description", "Job Status", "EPM", "Area", "EST Date from SR",
+                                  "% Complete", "Submitted?", "Actual Submittal"):
+                            if k in names:
+                                col[k] = names.index(k)
                     continue
                 calc = str(row[col["Calc"]] or "").strip()
                 # an explicit 'NO CALC' entry counts as filled out too: the handler answered for that sequence
@@ -141,6 +149,13 @@ def workbook_facts(shared_path):
                 job = "%s-%s" % (str(row[col["Job No"]] or "").strip(), str(row[col["Job Code"]] or "").strip())
                 for tok in seq_tokens(row[col["Seq"]]):
                     seqs.add((job, tok))
+                try:
+                    sub = _submitted_item(row, col, job, calc, today_iso)
+                except Exception:
+                    sub = None
+                if sub and sub["key"] not in seen_sub:  # the sheet repeats some rows
+                    seen_sub.add(sub["key"])
+                    submitted.append(sub)
             try:
                 no_misc = _no_misc_budget_jobs(wb)
             except Exception:
@@ -149,17 +164,54 @@ def workbook_facts(shared_path):
             wb.close()
     except Exception:
         log.exception("could not read the workbook facts from %s", path)
-        return set(), set()
+        return set(), set(), []
     log.info("workbook facts: %d filled sequences, %d jobs without misc hours (%s)",
              len(seqs), len(no_misc), os.path.basename(path))
-    _filled_cache.update(stamp=stamp, seqs=seqs, no_misc=no_misc)
+    _filled_cache.update(stamp=stamp, seqs=seqs, no_misc=no_misc, submitted=submitted)
     if cache_file:
         try:
             with open(cache_file, "w", encoding="utf-8") as fh:
-                json.dump({"stamp": stamp, "seqs": sorted(seqs), "no_misc": sorted(no_misc)}, fh)
+                json.dump({"stamp": stamp, "seqs": sorted(seqs), "no_misc": sorted(no_misc),
+                           "submitted": submitted}, fh)
         except OSError:
             pass
-    return seqs, no_misc
+    return seqs, no_misc, submitted
+
+
+def _iso(value):
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    text = str(value or "").strip()[:10]
+    try:
+        return dt.date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _submitted_item(row, col, job, calc, today_iso):
+    """Alert-item dict for a submitted calc row whose EST date is today or later, else None."""
+    def get(k):
+        i = col.get(k)
+        return row[i] if i is not None and i < len(row) else None
+    actual = _iso(get("Actual Submittal"))
+    if str(get("Submitted?") or "").strip().lower() != "yes" and not actual:
+        return None
+    if marked_no_calc(calc):
+        return None
+    est = _iso(get("EST Date from SR"))
+    if not est or est < today_iso:
+        return None  # past EST: already done, never shown as overdue
+    area = str(get("Area") or "").strip()
+    seq = str(get("Seq") or "").strip()
+    pct = get("% Complete")
+    return {"key": "%s|%s|%s|%s|submitted" % (job, area, seq, calc), "job": job,
+            "description": str(get("Description") or "").strip(),
+            "status": str(get("Job Status") or "").strip(), "epm": str(get("EPM") or "").strip(),
+            "area": area, "seq": seq, "calc": calc, "est": est,
+            "pct_complete": pct if isinstance(pct, (int, float)) else None,
+            "submitted": True, "actual_submittal": actual, "no_calc": False, "change": ""}
 
 
 def _tokens(name):
@@ -233,6 +285,9 @@ def is_no_calc(item):
 
 def remark_for(item, tags):
     """What the handler should do about an overdue calc (the Remarks column)."""
+    if item.get("submitted"):
+        when = item.get("actual_submittal")
+        return ("Submitted %s - check it is 100%% done." % when) if when else "Submitted - check it is 100% done."
     if "overdue" not in tags:
         return ""
     if _pct(item) >= 100:
@@ -379,6 +434,7 @@ def select_items(data, me, employees, keywords_by_employee, today=None, include_
     names = [n for n, _t in employees]
     items_all = share_repeated_sequences(drop_repeated_empty_areas((data or {}).get("items", []),
                                                                        (data or {}).get("_filled_seqs")))
+    items_all = items_all + list((data or {}).get("_submitted") or [])
     split = split_jobs(items_all)
     no_misc = (data or {}).get("_no_misc_jobs") or set()
     out = []
@@ -415,6 +471,9 @@ def select_items(data, me, employees, keywords_by_employee, today=None, include_
             if not handlers:
                 continue
         tags, days = classify(item, today)
+        if item.get("submitted"):
+            # already submitted: only worth a look while still due soon, never overdue / new / moved
+            tags = ["soon"] if "soon" in tags else []
         if not tags:
             continue
         for h in handlers or [""]:  # one row per handler, so two-person jobs are not crowded into one cell
