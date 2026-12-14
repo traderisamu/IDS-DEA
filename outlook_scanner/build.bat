@@ -35,6 +35,11 @@ if errorlevel 1 exit /b %errorlevel%
 python -m pip install -r requirements.txt
 if errorlevel 1 exit /b %errorlevel%
 
+REM Something on this PC marks build\...\localpycs read-only, which makes PyInstaller --clean
+REM fail with "Access is denied". Clear the attribute and the old build folder first.
+if exist build attrib -R /S /D build\* >nul 2>&1
+if exist build attrib -R build >nul 2>&1
+if exist build rd /s /q build
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name OutlookTeamScanner --hidden-import pythoncom --hidden-import pywintypes --collect-submodules win32com main.py
 if errorlevel 1 exit /b %errorlevel%
 
