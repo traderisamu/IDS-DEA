@@ -29,6 +29,10 @@ set "BUILD_RC=%errorlevel%"
 rmdir "%LOCKDIR%" 2>nul
 exit /b %BUILD_RC%
 :inner
+REM Running DEA / its embedded Outlook scanner lock dist\ and outlook_scanner\build\ - close them first.
+taskkill /F /IM IDS_DEA_Logger.exe >nul 2>&1
+taskkill /F /IM "OutlookTeamScanner*" >nul 2>&1
+ping -n 3 127.0.0.1 >nul
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 set "BUILD_TMP=%TEMP%\dea_build_work"
